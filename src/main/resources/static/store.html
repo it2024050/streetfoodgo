@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StreetFoodGo - Μενού Καταστήματος</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body {
+        background-color: #f8f9fa;
+    }
+    .store-header {
+        background: linear-gradient(135deg, #212529, #343a40);
+        color: white;
+        padding: 2.5rem 0;
+    }
+    .product-card {
+        border: none;
+        border-radius: 12px;
+        transition: box-shadow 0.2s;
+    }
+    .product-card:hover {
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+    }
+    .cart-card {
+        border: none;
+        border-radius: 12px;
+        position: sticky;
+        top: 85px;
+    }
+  </style>
+</head>
+<body class="d-flex flex-column min-vh-100">
+
+<!-- Navbar -->
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark sticky-top">
+  <div class="container">
+    <a class="navbar-brand fw-bold" href="index.html">StreetFoodGo</a>
+    <div class="d-flex align-items-center gap-2">
+      <a href="index.html" class="btn btn-outline-light btn-sm">← Πίσω στα καταστήματα</a>
+    </div>
+  </div>
+</nav>
+
+<!-- Store Header -->
+<header class="store-header">
+  <div class="container">
+    <h1 id="storeName" class="fw-bold mb-1">Φόρτωση καταστήματος...</h1>
+    <p id="storeMeta" class="text-light opacity-75 mb-0"></p>
+  </div>
+</header>
+
+<!-- Main Content -->
+<main class="container my-5 flex-grow-1">
+  <div class="row g-4">
+    <!-- Left: Menu Products -->
+    <div class="col-lg-8">
+      <h2 class="h4 fw-bold mb-3">Μενού</h2>
+      <div id="productsContainer" class="row g-3">
+        <!-- Τα προϊόντα γεμίζουν δυναμικά -->
+      </div>
+    </div>
+
+    <!-- Right: Shopping Cart -->
+    <div class="col-lg-4">
+      <div class="card cart-card shadow-sm">
+        <div class="card-body">
+          <h3 class="h5 fw-bold mb-3">Το καλάθι σου</h3>
+          <div id="cartItems">
+            <p class="text-muted small mb-0">Το καλάθι είναι άδειο.</p>
+          </div>
+          <hr>
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <span class="fw-bold">Σύνολο:</span>
+            <span id="cartTotal" class="fs-5 fw-bold text-success">0.00 €</span>
+          </div>
+          <button id="checkoutBtn" class="btn btn-warning w-100 fw-semibold" disabled>
+            Ολοκλήρωση Παραγγελίας
+          </button>
+          <div id="orderAlert" class="alert alert-success mt-3 py-2 small d-none" role="alert">
+            Η παραγγελία σου καταχωρήθηκε επιτυχώς (demo)!
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer class="bg-dark text-light text-center py-3 mt-auto">
+  <div class="container">
+    <small>&copy; 2026 StreetFoodGo — Πανεπιστημιακή Εργασία</small>
+  </div>
+</footer>
+
+<script>
+  // Mock δεδομένα καταστημάτων & προϊόντων για τοπική προβολή UI
+  const mockData = {
+      1: {
+          name: "Ο Γύρος της Γειτονιάς",
+          meta: "Σουβλάκι • Καλλιθέα • ⭐ 4.8",
+          products: [
+              { id: 101, name: "Πίτα Γύρος Χοιρινός", description: "Με ντομάτα, κρεμμύδι, πατάτες και τζατζίκι.", price: 3.80 },
+              { id: 102, name: "Πίτα Καλαμάκι Κοτόπουλο", description: "Με ντομάτα, μαρούλι, πατάτες και σως μουστάρδας.", price: 3.60 },
+              { id: 103, name: "Μερίδα Γύρος", description: "Πλούσια μερίδα με πατάτες, πίτα και σαλάτα.", price: 9.50 },
+              { id: 104, name: "Coca-Cola 330ml", description: "Παγωμένο αναψυκτικό.", price: 1.50 }
+          ]
+      },
+      2: {
+          name: "Burger House",
+          meta: "Burger • Νέα Σμύρνη • ⭐ 4.6",
+          products: [
+              { id: 201, name: "Classic Smash Burger", description: "Διπλό μπιφτέκι, τσένταρ, πίκλες, κρεμμύδι, house sauce.", price: 7.50 },
+              { id: 202, name: "BBQ Bacon Burger", description: "Μπιφτέκι, τραγανό μπέικον, τσένταρ και BBQ sauce.", price: 8.50 },
+              { id: 203, name: "Πατάτες Τηγανητές", description: "Φρεσκοκομμένες με αλάτι και ρίγανη.", price: 3.20 }
+          ]
+      },
+      3: {
+          name: "Pizza al Taglio",
+          meta: "Pizza • Ταύρος • ⭐ 4.5",
+          products: [
+              { id: 301, name: "Μαργαρίτα", description: "Σάλτσα ντομάτας, φρέσκια μοτσαρέλα, βασιλικός.", price: 8.00 },
+              { id: 302, name: "Πεπερόνι", description: "Σάλτσα ντομάτας, μοτσαρέλα, πικάντικο πεπερόνι.", price: 9.50 }
+          ]
+      },
+      4: {
+          name: "Crepe & Sweet",
+          meta: "Κρέπες • Καλλιθέα • ⭐ 4.7",
+          products: [
+              { id: 401, name: "Κρέπα Σοκολάτα & Μπισκότο", description: "Πραλίνα φουντουκιού και τριμμένο μπισκότο.", price: 4.50 },
+              { id: 402, name: "Αλμυρή Κρέπα", description: "Γαλοπούλα, γκούντα, μπέικον, μανιτάρια, σως.", price: 5.80 }
+          ]
+      }
+  };
+
+  const params = new URLSearchParams(window.location.search);
+  const storeId = params.get("id") || "1";
+  let cart = [];
+
+  function renderStore(store) {
+      document.getElementById("storeName").textContent = store.name;
+      document.getElementById("storeMeta").textContent = store.meta || `${store.category || ""} • ${store.area || ""}`;
+
+      const container = document.getElementById("productsContainer");
+      container.innerHTML = "";
+
+      (store.products || []).forEach(product => {
+          const col = document.createElement("div");
+          col.className = "col-12";
+          col.innerHTML = `
+              <div class="card product-card shadow-sm">
+                  <div class="card-body d-flex justify-content-between align-items-center gap-3">
+                      <div>
+                          <h5 class="card-title fw-bold mb-1">${product.name}</h5>
+                          <p class="card-text text-muted small mb-0">${product.description || ""}</p>
+                      </div>
+                      <div class="text-end text-nowrap">
+                          <div class="fw-bold mb-2">${Number(product.price).toFixed(2)} €</div>
+                          <button class="btn btn-dark btn-sm" onclick='addToCart(${JSON.stringify(product)})'>
+                              + Προσθήκη
+                          </button>
+                      </div>
+                  </div>
+              </div>
+          `;
+          container.appendChild(col);
+      });
+  }
+
+  function addToCart(product) {
+      const existing = cart.find(item => item.id === product.id);
+      if (existing) {
+          existing.qty += 1;
+      } else {
+          cart.push({ ...product, qty: 1 });
+      }
+      document.getElementById("orderAlert").classList.add("d-none");
+      renderCart();
+  }
+
+  function updateQty(id, delta) {
+      const item = cart.find(i => i.id === id);
+      if (!item) return;
+      item.qty += delta;
+      if (item.qty <= 0) {
+          cart = cart.filter(i => i.id !== id);
+      }
+      renderCart();
+  }
+
+  function renderCart() {
+      const cartContainer = document.getElementById("cartItems");
+      const totalEl = document.getElementById("cartTotal");
+      const checkoutBtn = document.getElementById("checkoutBtn");
+
+      if (cart.length === 0) {
+          cartContainer.innerHTML = `<p class="text-muted small mb-0">Το καλάθι είναι άδειο.</p>`;
+          totalEl.textContent = "0.00 €";
+          checkoutBtn.disabled = true;
+          return;
+      }
+
+      let total = 0;
+      cartContainer.innerHTML = "";
+      cart.forEach(item => {
+          total += item.price * item.qty;
+          const row = document.createElement("div");
+          row.className = "d-flex justify-content-between align-items-center mb-2";
+          row.innerHTML = `
+              <div class="me-2">
+                  <div class="small fw-semibold">${item.name}</div>
+                  <div class="text-muted" style="font-size: 0.78rem;">${(item.price * item.qty).toFixed(2)} €</div>
+              </div>
+              <div class="btn-group btn-group-sm">
+                  <button class="btn btn-outline-secondary" onclick="updateQty(${item.id}, -1)">-</button>
+                  <span class="btn btn-light disabled fw-semibold">${item.qty}</span>
+                  <button class="btn btn-outline-secondary" onclick="updateQty(${item.id}, 1)">+</button>
+              </div>
+          `;
+          cartContainer.appendChild(row);
+      });
+
+      totalEl.textContent = `${total.toFixed(2)} €`;
+      checkoutBtn.disabled = false;
+  }
+
+  document.getElementById("checkoutBtn").addEventListener("click", () => {
+      cart = [];
+      renderCart();
+      document.getElementById("orderAlert").classList.remove("d-none");
+  });
+
+  async function loadStore() {
+      try {
+          // Όταν είναι έτοιμο το backend API (/api/stores/{id}), θα φορτώνει από εκεί
+          const response = await fetch(`/api/stores/${storeId}`);
+          if (!response.ok) throw new Error("API not available");
+          const store = await response.json();
+          renderStore(store);
+      } catch (err) {
+          const fallbackStore = mockData[storeId] || mockData[1];
+          renderStore(fallbackStore);
+      }
+  }
+
+  loadStore();
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
