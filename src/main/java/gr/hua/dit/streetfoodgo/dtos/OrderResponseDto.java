@@ -15,6 +15,10 @@ public record OrderResponseDto(
         DeliveryType deliveryType,
         String deliveryAddress,
         OrderStatus status,
+        BigDecimal deliveryFee,
+        Integer estimatedDeliveryMinutes,
+        String deliveryTrackingId,
+        String deliveryStatusNote,
         BigDecimal totalAmount,
         LocalDateTime createdAt,
         List<OrderItemResponseDto> items

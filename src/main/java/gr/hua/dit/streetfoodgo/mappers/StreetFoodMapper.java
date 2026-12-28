@@ -70,6 +70,10 @@ public class StreetFoodMapper {
                 order.getDeliveryType(),
                 order.getDeliveryAddress(),
                 order.getStatus(),
+                order.getDeliveryFee(),
+                order.getEstimatedDeliveryMinutes(),
+                order.getDeliveryTrackingId(),
+                order.getDeliveryStatusNote(),
                 order.getTotalAmount(),
                 order.getCreatedAt(),
                 itemDtos
