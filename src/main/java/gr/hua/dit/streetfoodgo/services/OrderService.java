@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class OrderService {
@@ -247,8 +248,6 @@ public class OrderService {
                 order.setStatus(OrderStatus.OUT_FOR_DELIVERY);
             } catch (ExternalServiceException ex) {
                 if (ex.isUncertainOutcome()) {
-                    // Αβέβαιο αποτέλεσμα (timeout / 5xx): αποθηκεύουμε PENDING_DISPATCH_CONFIRMATION
-                    // χωρίς να κρύβουμε την αβεβαιότητα από Ιδιοκτήτη & Πελάτη
                     order.setStatus(OrderStatus.PENDING_DISPATCH_CONFIRMATION);
                     order.setDeliveryStatusNote(ex.getMessage());
                     Order pendingOrder = orderRepository.save(order);
@@ -258,6 +257,41 @@ public class OrderService {
             }
         } else {
             order.setStatus(request.status());
+        }
+
+        Order updated = orderRepository.save(order);
+        return mapper.toOrderResponseDto(updated);
+    }
+
+    @Transactional
+    public OrderResponseDto reconcilePendingDispatch(Long orderId, Long ownerId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Η παραγγελία με ID " + orderId + " δεν βρέθηκε"));
+
+        if (!order.getStore().getOwner().getId().equals(ownerId)) {
+            throw new UnauthorizedActionException(
+                    "Δεν έχετε δικαίωμα να ελέγξετε την αποστολή αυτής της παραγγελίας");
+        }
+
+        if (order.getStatus() != OrderStatus.PENDING_DISPATCH_CONFIRMATION) {
+            throw new BusinessRuleException(
+                    "Η παραγγελία δεν βρίσκεται σε κατάσταση αναμονής επιβεβαίωσης διανομέα");
+        }
+
+        Optional<DispatchResult> existingDispatch = deliveryPort.findDispatchByOrderId(order.getId());
+
+        if (existingDispatch.isPresent()) {
+            DispatchResult dispatch = existingDispatch.get();
+            order.setDeliveryTrackingId(dispatch.trackingId());
+            order.setStatus(OrderStatus.OUT_FOR_DELIVERY);
+            order.setDeliveryStatusNote(
+                    "Επιβεβαιώθηκε ανάθεση διανομέα (" + dispatch.trackingId() + ") μετά από έλεγχο");
+        } else {
+            // Επιβεβαιωμένα (404) δεν έγινε ανάθεση στο εξωτερικό σύστημα -> ασφαλής επιστροφή σε PREPARING
+            order.setStatus(OrderStatus.PREPARING);
+            order.setDeliveryStatusNote(
+                    "Δεν βρέθηκε ανάθεση στο εξωτερικό σύστημα. Μπορείτε να προσπαθήσετε ξανά την αποστολή.");
         }
 
         Order updated = orderRepository.save(order);
@@ -298,7 +332,6 @@ public class OrderService {
             throw new BusinessRuleException("Η παραγγελία βρίσκεται ήδη στην κατάσταση " + next);
         }
 
-        // Κανόνας 3: Σε OUT_FOR_DELIVERY απαγορεύεται ακύρωση/τροποποίηση (επιτρέπεται μόνο COMPLETED)
         switch (current) {
             case PENDING -> {
                 if (next == OrderStatus.ACCEPTED || next == OrderStatus.REJECTED) {
@@ -329,7 +362,9 @@ public class OrderService {
                 }
             }
             case PENDING_DISPATCH_CONFIRMATION -> {
-                if (next == OrderStatus.OUT_FOR_DELIVERY || next == OrderStatus.REJECTED) {
+                if (next == OrderStatus.OUT_FOR_DELIVERY
+                        || next == OrderStatus.PREPARING
+                        || next == OrderStatus.REJECTED) {
                     return;
                 }
             }

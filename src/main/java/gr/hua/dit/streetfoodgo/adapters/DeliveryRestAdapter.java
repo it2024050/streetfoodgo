@@ -23,6 +23,7 @@ import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.Optional;
 
 @Component
 public class DeliveryRestAdapter implements DeliveryPort {
@@ -198,7 +199,6 @@ public class DeliveryRestAdapter implements DeliveryPort {
             boolean timeout = isTimeout(ex);
             boolean connectRefused = isConnectFailure(ex);
             FailureType type = timeout ? FailureType.TIMEOUT : FailureType.UNAVAILABLE;
-            // Αν έγινε timeout αφού στάλθηκε το αίτημα, η ανάθεση μπορεί να έχει ήδη γίνει στο remote σύστημα
             boolean uncertain = !connectRefused;
 
             log.error("External POST /dispatch communication error ({}, uncertain={}) for orderId={}",
@@ -212,6 +212,93 @@ public class DeliveryRestAdapter implements DeliveryPort {
                     type,
                     uncertain,
                     ex);
+        }
+    }
+
+    @Override
+    public Optional<DispatchResult> findDispatchByOrderId(Long orderId) {
+        ExternalServiceException lastFailure = null;
+
+        // Ασφαλές read-only GET για reconciliation μετά από αβέβαιο timeout
+        for (int attempt = 1; attempt <= getMaxAttempts; attempt++) {
+            try {
+                log.info("Calling external GET /api/v1/delivery/dispatch/order/{} (attempt {}/{})",
+                        orderId, attempt, getMaxAttempts);
+
+                DispatchResult response = restClient.get()
+                        .uri("/api/v1/delivery/dispatch/order/{orderId}", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiToken)
+                        .retrieve()
+                        .body(DispatchResult.class);
+
+                if (response == null || response.trackingId() == null || response.trackingId().isBlank()) {
+                    throw new ExternalServiceException(
+                            "Μη έγκυρη απάντηση κατά τον έλεγχο ανάθεσης διανομέα",
+                            FailureType.INVALID_RESPONSE,
+                            true);
+                }
+
+                return Optional.of(response);
+
+            } catch (HttpClientErrorException ex) {
+                int status = ex.getStatusCode().value();
+                if (status == 404) {
+                    // Επιβεβαιωμένα ΔΕΝ έχει καταχωρηθεί ανάθεση στο εξωτερικό σύστημα
+                    return Optional.empty();
+                }
+                if (status == 401 || status == 403) {
+                    throw new ExternalServiceException(
+                            "Αποτυχία πιστοποίησης κατά τον έλεγχο ανάθεσης διανομέα",
+                            FailureType.AUTH_ERROR,
+                            false,
+                            ex);
+                }
+                throw new ExternalServiceException(
+                        "Σφάλμα ελέγχου ανάθεσης διανομέα (HTTP " + status + ")",
+                        FailureType.SERVER_ERROR,
+                        true,
+                        ex);
+
+            } catch (HttpServerErrorException ex) {
+                log.warn("External GET /dispatch/order/{} returned HTTP {} on attempt {}/{}",
+                        orderId, ex.getStatusCode().value(), attempt, getMaxAttempts);
+                lastFailure = new ExternalServiceException(
+                        "Προσωρινό σφάλμα εξωτερικής υπηρεσίας κατά τον έλεγχο ανάθεσης (HTTP "
+                                + ex.getStatusCode().value() + ")",
+                        FailureType.SERVER_ERROR,
+                        true,
+                        ex);
+
+            } catch (ResourceAccessException ex) {
+                FailureType type = isTimeout(ex) ? FailureType.TIMEOUT : FailureType.UNAVAILABLE;
+                log.warn("External GET /dispatch/order/{} network failure ({}) on attempt {}/{}",
+                        orderId, type, attempt, getMaxAttempts);
+                lastFailure = new ExternalServiceException(
+                        "Αδυναμία επικοινωνίας για έλεγχο ανάθεσης διανομέα",
+                        type,
+                        true,
+                        ex);
+            }
+
+            if (attempt < getMaxAttempts && retryBackoffMs > 0) {
+                sleepQuietly(retryBackoffMs);
+            }
+        }
+
+        throw lastFailure;
+    }
+
+    @Override
+    public boolean isHealthy() {
+        try {
+            restClient.get()
+                    .uri("/api/v1/delivery/health")
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (Exception ex) {
+            log.warn("External delivery service health check failed: {}", ex.getMessage());
+            return false;
         }
     }
 

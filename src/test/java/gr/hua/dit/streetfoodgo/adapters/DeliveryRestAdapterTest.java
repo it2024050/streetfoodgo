@@ -17,7 +17,9 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -190,6 +192,50 @@ class DeliveryRestAdapterTest {
 
         assertEquals(FailureType.AUTH_ERROR, authEx.getFailureType());
         assertFalse(authEx.isUncertainOutcome());
+    }
+
+    @Test
+    @DisplayName("Reconciliation: Το GET /dispatch/order/{id} επιστρέφει trackingId σε 200 και Optional.empty σε 404")
+    void findDispatchByOrderId_ReturnsResultOn200_AndEmptyOn404() {
+        AtomicReference<String> receivedAuthHeader = new AtomicReference<>();
+
+        mockServer.createContext("/api/v1/delivery/dispatch/order/", exchange -> {
+            receivedAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            String path = exchange.getRequestURI().getPath();
+            if (path.endsWith("/42")) {
+                sendJson(exchange, 200,
+                        "{\"trackingId\":\"TRK-FOUND123\",\"orderId\":42,\"status\":\"ASSIGNED\",\"assignedAt\":\"2026-12-29T10:00:00Z\"}");
+            } else {
+                sendJson(exchange, 404, "{\"error\":\"NOT_FOUND\"}");
+            }
+        });
+
+        Optional<DispatchResult> found = adapter.findDispatchByOrderId(42L);
+        assertTrue(found.isPresent());
+        assertEquals("TRK-FOUND123", found.get().trackingId());
+        assertEquals("Bearer test-secret-token", receivedAuthHeader.get());
+
+        Optional<DispatchResult> missing = adapter.findDispatchByOrderId(99L);
+        assertTrue(missing.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Health Check: Επιστρέφει true σε 200 και false σε 503")
+    void isHealthy_ReturnsTrueOn200_AndFalseOn503() {
+        AtomicBoolean healthy = new AtomicBoolean(true);
+
+        mockServer.createContext("/api/v1/delivery/health", exchange -> {
+            if (healthy.get()) {
+                sendJson(exchange, 200, "{\"status\":\"UP\"}");
+            } else {
+                sendJson(exchange, 503, "{\"status\":\"DOWN\"}");
+            }
+        });
+
+        assertTrue(adapter.isHealthy());
+
+        healthy.set(false);
+        assertFalse(adapter.isHealthy());
     }
 
     private void sendJson(HttpExchange exchange, int status, String json) throws IOException {

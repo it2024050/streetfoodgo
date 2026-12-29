@@ -1,5 +1,6 @@
 package gr.hua.dit.streetfoodgo.services;
 
+import gr.hua.dit.streetfoodgo.controllers.HealthController;
 import gr.hua.dit.streetfoodgo.dtos.OrderItemRequestDto;
 import gr.hua.dit.streetfoodgo.dtos.OrderRequestDto;
 import gr.hua.dit.streetfoodgo.dtos.OrderResponseDto;
@@ -28,10 +29,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -43,6 +48,9 @@ class OrderServiceTest {
 
     @Autowired
     private OrderService orderService;
+
+    @Autowired
+    private HealthController healthController;
 
     @Autowired
     private OrderRepository orderRepository;
@@ -82,7 +90,6 @@ class OrderServiceTest {
         availableBurger = createProduct(openStore, "Classic Burger", new BigDecimal("5.00"), true);
         unavailableFries = createProduct(openStore, "Special Fries", new BigDecimal("3.50"), false);
 
-        // Προεπιλεγμένες επιτυχείς απαντήσεις του εξωτερικού API για τα βασικά tests
         when(deliveryPort.estimate(anyLong(), anyString()))
                 .thenAnswer(inv -> new DeliveryEstimate(
                         inv.getArgument(0),
@@ -118,16 +125,13 @@ class OrderServiceTest {
         assertEquals("Συγγρού 120, Αθήνα", created.deliveryAddress());
         assertEquals(0, new BigDecimal("2.00").compareTo(created.deliveryFee()));
         assertEquals(25, created.estimatedDeliveryMinutes());
-        // 2 x 5.00€ προϊόντα + 2.00€ deliveryFee = 12.00€
         assertEquals(0, new BigDecimal("12.00").compareTo(created.totalAmount()));
         assertEquals(1, created.items().size());
         assertEquals(0, new BigDecimal("5.00").compareTo(created.items().get(0).unitPrice()));
 
-        // Αλλάζουμε εκ των υστέρων την τιμή του προϊόντος στον κατάλογο
         availableBurger.setPrice(new BigDecimal("9.00"));
         productRepository.save(availableBurger);
 
-        // Η παλιά παραγγελία διατηρεί την κλειδωμένη τιμή (5.00€ x 2 = 10.00€ + 2.00€ = 12.00€)
         OrderResponseDto reloaded = orderService.getOrderById(created.id(), customer.getId());
         assertEquals(0, new BigDecimal("5.00").compareTo(reloaded.items().get(0).unitPrice()));
         assertEquals(0, new BigDecimal("10.00").compareTo(reloaded.items().get(0).subtotal()));
@@ -161,7 +165,7 @@ class OrderServiceTest {
                 openStore.getId(),
                 DeliveryType.DELIVERY,
                 "Συγγρού 120",
-                List.of(new OrderItemRequestDto(availableBurger.getId(), 1)) // 5.00€ < 10.00€
+                List.of(new OrderItemRequestDto(availableBurger.getId(), 1))
         );
 
         assertThrows(BusinessRuleException.class,
@@ -179,7 +183,7 @@ class OrderServiceTest {
                 openStore.getId(),
                 DeliveryType.PICKUP,
                 null,
-                List.of(new OrderItemRequestDto(availableBurger.getId(), 1)) // 5.00€
+                List.of(new OrderItemRequestDto(availableBurger.getId(), 1))
         );
 
         OrderResponseDto created = orderService.createOrder(customer.getId(), request);
@@ -268,17 +272,13 @@ class OrderServiceTest {
         assertEquals("TRK-TEST1234", dispatched.deliveryTrackingId());
         verify(deliveryPort, times(1)).dispatch(eq(orderId), eq(openStore.getAddress()), eq("Συγγρού 120"));
 
-        // Ο πελάτης δεν μπορεί να ακυρώσει
         assertThrows(BusinessRuleException.class,
                 () -> orderService.cancelOrderByCustomer(orderId, customer.getId()));
-
-        // Ο ιδιοκτήτης δεν μπορεί να απορρίψει ή να γυρίσει πίσω σε PREPARING
         assertThrows(BusinessRuleException.class,
                 () -> orderService.updateOrderStatus(orderId, owner.getId(), new OrderStatusUpdateRequestDto(OrderStatus.REJECTED)));
         assertThrows(BusinessRuleException.class,
                 () -> orderService.updateOrderStatus(orderId, owner.getId(), new OrderStatusUpdateRequestDto(OrderStatus.PREPARING)));
 
-        // Επιτρέπεται μόνο η ολοκλήρωση (COMPLETED)
         OrderResponseDto completed = orderService.updateOrderStatus(
                 orderId, owner.getId(), new OrderStatusUpdateRequestDto(OrderStatus.COMPLETED));
         assertEquals(OrderStatus.COMPLETED, completed.status());
@@ -356,7 +356,6 @@ class OrderServiceTest {
         assertNull(result.deliveryTrackingId());
         assertNotNull(result.deliveryStatusNote());
 
-        // Επιβεβαιώνουμε ότι αποθηκεύτηκε στη βάση ώστε να το βλέπει και ο πελάτης
         OrderResponseDto reloaded = orderService.getOrderById(orderId, customer.getId());
         assertEquals(OrderStatus.PENDING_DISPATCH_CONFIRMATION, reloaded.status());
     }
@@ -408,6 +407,79 @@ class OrderServiceTest {
         OrderResponseDto reloaded = orderService.getOrderById(orderId, owner.getId());
         assertEquals(OrderStatus.PREPARING, reloaded.status());
         assertNull(reloaded.deliveryTrackingId());
+    }
+
+    @Test
+    @DisplayName("Reconciliation: Αν βρεθεί ανάθεση στο εξωτερικό σύστημα, η παραγγελία περνάει σε OUT_FOR_DELIVERY με trackingId")
+    void reconcilePendingDispatch_WhenFoundExternally_MovesToOutForDeliveryWithTrackingId() {
+        Long orderId = createPendingDispatchOrder();
+
+        when(deliveryPort.findDispatchByOrderId(orderId))
+                .thenReturn(Optional.of(new DispatchResult(
+                        "TRK-RECOVERED", orderId, "ASSIGNED", "2026-12-29T10:00:00Z")));
+
+        OrderResponseDto reconciled = orderService.reconcilePendingDispatch(orderId, owner.getId());
+
+        assertEquals(OrderStatus.OUT_FOR_DELIVERY, reconciled.status());
+        assertEquals("TRK-RECOVERED", reconciled.deliveryTrackingId());
+        assertNotNull(reconciled.deliveryStatusNote());
+    }
+
+    @Test
+    @DisplayName("Reconciliation: Αν ΔΕΝ βρεθεί ανάθεση (404), η παραγγελία επιστρέφει με ασφάλεια σε PREPARING")
+    void reconcilePendingDispatch_WhenNotFoundExternally_ReturnsToPreparingForSafeRetry() {
+        Long orderId = createPendingDispatchOrder();
+
+        when(deliveryPort.findDispatchByOrderId(orderId)).thenReturn(Optional.empty());
+
+        OrderResponseDto reconciled = orderService.reconcilePendingDispatch(orderId, owner.getId());
+
+        assertEquals(OrderStatus.PREPARING, reconciled.status());
+        assertNull(reconciled.deliveryTrackingId());
+        assertNotNull(reconciled.deliveryStatusNote());
+    }
+
+    @Test
+    @DisplayName("Health Check: Επιστρέφει UP όταν βάση & delivery είναι ενεργά και DEGRADED όταν το delivery είναι εκτός")
+    void healthCheck_ReturnsUpWhenHealthy_AndDegradedWhenDeliveryDown() {
+        when(deliveryPort.isHealthy()).thenReturn(true);
+        var upResponse = healthController.health();
+        assertEquals(HttpStatus.OK, upResponse.getStatusCode());
+        assertNotNull(upResponse.getBody());
+        assertEquals("UP", upResponse.getBody().get("status"));
+        assertEquals("UP", upResponse.getBody().get("database"));
+        assertEquals("UP", upResponse.getBody().get("externalDelivery"));
+
+        when(deliveryPort.isHealthy()).thenReturn(false);
+        var degradedResponse = healthController.health();
+        assertEquals(HttpStatus.OK, degradedResponse.getStatusCode());
+        assertNotNull(degradedResponse.getBody());
+        assertEquals("DEGRADED", degradedResponse.getBody().get("status"));
+        assertEquals("UP", degradedResponse.getBody().get("database"));
+        assertEquals("DOWN", degradedResponse.getBody().get("externalDelivery"));
+    }
+
+    private Long createPendingDispatchOrder() {
+        OrderRequestDto request = new OrderRequestDto(
+                openStore.getId(),
+                DeliveryType.DELIVERY,
+                "Συγγρού 120",
+                List.of(new OrderItemRequestDto(availableBurger.getId(), 2))
+        );
+        Long orderId = orderService.createOrder(customer.getId(), request).id();
+        orderService.updateOrderStatus(orderId, owner.getId(), new OrderStatusUpdateRequestDto(OrderStatus.ACCEPTED));
+
+        when(deliveryPort.dispatch(eq(orderId), anyString(), anyString()))
+                .thenThrow(new ExternalServiceException(
+                        "Timeout από την εξωτερική υπηρεσία διανομής",
+                        FailureType.TIMEOUT,
+                        true
+                ));
+
+        OrderResponseDto pending = orderService.updateOrderStatus(
+                orderId, owner.getId(), new OrderStatusUpdateRequestDto(OrderStatus.OUT_FOR_DELIVERY));
+        assertEquals(OrderStatus.PENDING_DISPATCH_CONFIRMATION, pending.status());
+        return orderId;
     }
 
     private long countOrderItems() {
