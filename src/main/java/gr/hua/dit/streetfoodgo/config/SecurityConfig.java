@@ -39,6 +39,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
                         // Ελεύθερο public GET /api/stores για τον επισκέπτη
                         .requestMatchers(HttpMethod.GET, "/api/stores/**").permitAll()
+                        // Ελεύθερο health check endpoint
+                        .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         // Όλα τα υπόλοιπα απαιτούν έγκυρο JWT token
                         .anyRequest().authenticated()
                 )
