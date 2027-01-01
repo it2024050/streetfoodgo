@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+    <meta charset="UTF-8">
+    <title>Σύνδεση - StreetFoodGo</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<div class="container mt-5" style="max-width: 400px;">
+    <div class="card p-4 shadow-sm">
+        <h3 class="text-center mb-3">StreetFoodGo</h3>
+        <h5 class="text-center text-muted mb-4">Σύνδεση</h5>
+
+        <div id="errorBox" class="alert alert-danger d-none"></div>
+
+        <form id="loginForm">
+            <div class="mb-3">
+                <label class="form-label">Email</label>
+                <input type="email" id="email" class="form-control" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Κωδικός</label>
+                <input type="password" id="password" class="form-control" required>
+            </div>
+            <button type="submit" class="btn btn-primary w-100">Είσοδος</button>
+        </form>
+
+        <div class="text-center mt-3">
+            <a href="/register.html">Δεν έχεις λογαριασμό; Εγγραφή</a>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.getElementById('loginForm').addEventListener('submit', async function (e) {
+        e.preventDefault(); // Για να μην κάνει refresh η σελίδα
+
+        const email = document.getElementById('email').value;
+        const password = document.getElementById('password').value;
+        const errorBox = document.getElementById('errorBox');
+        errorBox.classList.add('d-none');
+
+        try {
+            const response = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password })
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                // Αποθηκεύουμε το JWT token στον browser
+                localStorage.setItem('token', data.token);
+                window.location.href = '/index.html';
+            } else {
+                errorBox.textContent = 'Λάθος email ή κωδικός.';
+                errorBox.classList.remove('d-none');
+            }
+        } catch (err) {
+            errorBox.textContent = 'Πρόβλημα επικοινωνίας με τον server.';
+            errorBox.classList.remove('d-none');
+        }
+    });
+</script>
+</body>
+</html>

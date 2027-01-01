@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StreetFoodGo - Αρχική</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f8f9fa;
+        }
+        .hero {
+            background: linear-gradient(135deg, #ff6b35, #f7931e);
+            color: white;
+            padding: 3rem 0;
+        }
+        .store-card {
+            transition: transform 0.2s, box-shadow 0.2s;
+            border: none;
+            border-radius: 12px;
+        }
+        .store-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+        }
+    </style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark sticky-top">
+    <div class="container">
+        <a class="navbar-brand fw-bold" href="index.html">StreetFoodGo</a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="navbarNav">
+            <ul class="navbar-nav ms-auto align-items-center gap-2" id="authNav">
+                <li class="nav-item">
+                    <a class="btn btn-outline-light btn-sm" href="login.html">Σύνδεση</a>
+                </li>
+                <li class="nav-item">
+                    <a class="btn btn-warning btn-sm fw-semibold" href="register.html">Εγγραφή</a>
+                </li>
+            </ul>
+        </div>
+    </div>
+</nav>
+
+<!-- Hero & Search -->
+<header class="hero text-center">
+    <div class="container">
+        <h1 class="display-5 fw-bold mb-2">Ανακάλυψε το καλύτερο Street Food</h1>
+        <p class="lead mb-4">Βρες καταστήματα κοντά σου, δες το μενού και παράγγειλε εύκολα.</p>
+
+        <div class="row justify-content-center g-2">
+            <div class="col-md-5">
+                <input type="text" id="searchInput" class="form-control form-control-lg" placeholder="Αναζήτηση καταστήματος ή περιοχής...">
+            </div>
+            <div class="col-md-3">
+                <select id="categoryFilter" class="form-select form-select-lg">
+                    <option value="">Όλες οι κατηγορίες</option>
+                    <option value="Σουβλάκι">Σουβλάκι</option>
+                    <option value="Burger">Burger</option>
+                    <option value="Pizza">Pizza</option>
+                    <option value="Κρέπες">Κρέπες</option>
+                    <option value="Καφές">Καφές</option>
+                </select>
+            </div>
+            <div class="col-md-2 d-grid">
+                <button id="searchBtn" class="btn btn-dark btn-lg">Αναζήτηση</button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<!-- Main Content: Stores List -->
+<main class="container my-5">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h4 fw-bold mb-0">Διαθέσιμα Καταστήματα</h2>
+        <span id="resultsCount" class="text-muted small"></span>
+    </div>
+
+    <div id="storesContainer" class="row g-4">
+        <!-- Τα cards γεμίζουν δυναμικά από JS -->
+    </div>
+
+    <div id="noResults" class="text-center py-5 d-none">
+        <p class="text-muted fs-5">Δεν βρέθηκαν καταστήματα με αυτά τα κριτήρια.</p>
+    </div>
+</main>
+
+<!-- Footer -->
+<footer class="bg-dark text-light text-center py-3 mt-auto">
+    <div class="container">
+        <small>&copy; 2026 StreetFoodGo — Πανεπιστημιακή Εργασία</small>
+    </div>
+</footer>
+
+<script>
+    // Προσωρινά mock δεδομένα ώστε να φαίνεται το UI χωρίς να τρέχει η βάση
+    const mockStores = [
+        {
+            id: 1,
+            name: "Ο Γύρος της Γειτονιάς",
+            category: "Σουβλάκι",
+            area: "Καλλιθέα",
+            rating: 4.8,
+            isOpen: true,
+            description: "Χειροποίητα καλαμάκια, γύρος χοιρινός & κοτόπουλο."
+        },
+        {
+            id: 2,
+            name: "Burger House",
+            category: "Burger",
+            area: "Νέα Σμύρνη",
+            rating: 4.6,
+            isOpen: true,
+            description: "Smash burgers με φρέσκο κιμά και σπιτικές σάλτσες."
+        },
+        {
+            id: 3,
+            name: "Pizza al Taglio",
+            category: "Pizza",
+            area: "Ταύρος",
+            rating: 4.5,
+            isOpen: false,
+            description: "Ιταλική πίτσα με τραγανή ζύμη και φρέσκια μοτσαρέλα."
+        },
+        {
+            id: 4,
+            name: "Crepe & Sweet",
+            category: "Κρέπες",
+            area: "Καλλιθέα",
+            rating: 4.7,
+            isOpen: true,
+            description: "Αλμυρές και γλυκές κρέπες, βάφλες και παγωτό."
+        }
+    ];
+
+    let allStores = [];
+
+    function renderStores(stores) {
+        const container = document.getElementById("storesContainer");
+        const noResults = document.getElementById("noResults");
+        const countLabel = document.getElementById("resultsCount");
+
+        container.innerHTML = "";
+        countLabel.textContent = `${stores.length} καταστήματα`;
+
+        if (stores.length === 0) {
+            noResults.classList.remove("d-none");
+            return;
+        }
+        noResults.classList.add("d-none");
+
+        stores.forEach(store => {
+            const statusBadge = store.isOpen
+                ? `<span class="badge bg-success">Ανοιχτό</span>`
+                : `<span class="badge bg-secondary">Κλειστό</span>`;
+
+            const col = document.createElement("div");
+            col.className = "col-md-6 col-lg-4";
+            col.innerHTML = `
+                <div class="card h-100 store-card shadow-sm">
+                    <div class="card-body d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <h5 class="card-title fw-bold mb-0">${store.name}</h5>
+                            ${statusBadge}
+                        </div>
+                        <p class="text-muted small mb-2">${store.category} • ${store.area} • ⭐ ${store.rating}</p>
+                        <p class="card-text flex-grow-1">${store.description}</p>
+                        <a href="store.html?id=${store.id}" class="btn btn-outline-dark mt-3 ${!store.isOpen ? 'disabled' : ''}">
+                            Δες το μενού
+                        </a>
+                    </div>
+                </div>
+            `;
+            container.appendChild(col);
+        });
+    }
+
+    function applyFilters() {
+        const query = document.getElementById("searchInput").value.trim().toLowerCase();
+        const category = document.getElementById("categoryFilter").value;
+
+        const filtered = allStores.filter(store => {
+            const matchesQuery =
+                store.name.toLowerCase().includes(query) ||
+                store.area.toLowerCase().includes(query) ||
+                store.description.toLowerCase().includes(query);
+            const matchesCategory = !category || store.category === category;
+            return matchesQuery && matchesCategory;
+        });
+
+        renderStores(filtered);
+    }
+
+    async function loadStores() {
+        try {
+            // Όταν είναι έτοιμο το backend API (/api/stores), θα φορτώνει από εκεί
+            const response = await fetch("/api/stores");
+            if (!response.ok) throw new Error("API not available");
+            allStores = await response.json();
+        } catch (err) {
+            // Fallback σε mock δεδομένα για τοπική προβολή UI
+            allStores = mockStores;
+        }
+        renderStores(allStores);
+    }
+
+    // Έλεγχος αν υπάρχει αποθηκευμένο token / user (προαιρετικά για το navbar)
+    function updateAuthNav() {
+        const username = localStorage.getItem("username");
+        const authNav = document.getElementById("authNav");
+        if (username) {
+            authNav.innerHTML = `
+                <li class="nav-item text-light small me-2">Καλώς ήρθες, <strong>${username}</strong></li>
+                <li class="nav-item">
+                    <button class="btn btn-outline-warning btn-sm" id="logoutBtn">Αποσύνδεση</button>
+                </li>
+            `;
+            document.getElementById("logoutBtn").addEventListener("click", () => {
+                localStorage.removeItem("token");
+                localStorage.removeItem("username");
+                window.location.reload();
+            });
+        }
+    }
+
+    document.getElementById("searchBtn").addEventListener("click", applyFilters);
+    document.getElementById("searchInput").addEventListener("input", applyFilters);
+    document.getElementById("categoryFilter").addEventListener("change", applyFilters);
+
+    updateAuthNav();
+    loadStores();
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

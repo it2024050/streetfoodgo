@@ -33,6 +33,18 @@ public class Order {
     @Column(nullable = false)
     private OrderStatus status = OrderStatus.PENDING;
 
+    @Column(name = "delivery_fee", precision = 10, scale = 2)
+    private BigDecimal deliveryFee = BigDecimal.ZERO;
+
+    @Column(name = "estimated_delivery_minutes")
+    private Integer estimatedDeliveryMinutes;
+
+    @Column(name = "delivery_tracking_id", length = 64)
+    private String deliveryTrackingId;
+
+    @Column(name = "delivery_status_note", length = 255)
+    private String deliveryStatusNote;
+
     @Column(name = "total_amount", nullable = false, precision = 10, scale = 2)
     private BigDecimal totalAmount = BigDecimal.ZERO;
 
@@ -46,7 +58,6 @@ public class Order {
         this.createdAt = LocalDateTime.now();
     }
 
-    // Βοηθητική μέθοδος για να προσθέτουμε προϊόντα και να ενημερώνονται και οι 2 πλευρές της σχέσης
     public void addItem(OrderItem item) {
         items.add(item);
         item.setOrder(this);
@@ -69,6 +80,24 @@ public class Order {
 
     public OrderStatus getStatus() { return status; }
     public void setStatus(OrderStatus status) { this.status = status; }
+
+    public BigDecimal getDeliveryFee() { return deliveryFee; }
+    public void setDeliveryFee(BigDecimal deliveryFee) { this.deliveryFee = deliveryFee; }
+
+    public Integer getEstimatedDeliveryMinutes() { return estimatedDeliveryMinutes; }
+    public void setEstimatedDeliveryMinutes(Integer estimatedDeliveryMinutes) {
+        this.estimatedDeliveryMinutes = estimatedDeliveryMinutes;
+    }
+
+    public String getDeliveryTrackingId() { return deliveryTrackingId; }
+    public void setDeliveryTrackingId(String deliveryTrackingId) {
+        this.deliveryTrackingId = deliveryTrackingId;
+    }
+
+    public String getDeliveryStatusNote() { return deliveryStatusNote; }
+    public void setDeliveryStatusNote(String deliveryStatusNote) {
+        this.deliveryStatusNote = deliveryStatusNote;
+    }
 
     public BigDecimal getTotalAmount() { return totalAmount; }
     public void setTotalAmount(BigDecimal totalAmount) { this.totalAmount = totalAmount; }

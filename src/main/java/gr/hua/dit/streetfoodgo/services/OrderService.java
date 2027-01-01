@@ -5,6 +5,7 @@ import gr.hua.dit.streetfoodgo.dtos.OrderRequestDto;
 import gr.hua.dit.streetfoodgo.dtos.OrderResponseDto;
 import gr.hua.dit.streetfoodgo.dtos.OrderStatusUpdateRequestDto;
 import gr.hua.dit.streetfoodgo.exceptions.BusinessRuleException;
+import gr.hua.dit.streetfoodgo.exceptions.ExternalServiceException;
 import gr.hua.dit.streetfoodgo.exceptions.ResourceNotFoundException;
 import gr.hua.dit.streetfoodgo.exceptions.UnauthorizedActionException;
 import gr.hua.dit.streetfoodgo.mappers.StreetFoodMapper;
@@ -16,6 +17,9 @@ import gr.hua.dit.streetfoodgo.models.Product;
 import gr.hua.dit.streetfoodgo.models.Role;
 import gr.hua.dit.streetfoodgo.models.Store;
 import gr.hua.dit.streetfoodgo.models.User;
+import gr.hua.dit.streetfoodgo.ports.DeliveryEstimate;
+import gr.hua.dit.streetfoodgo.ports.DeliveryPort;
+import gr.hua.dit.streetfoodgo.ports.DispatchResult;
 import gr.hua.dit.streetfoodgo.repositories.OrderRepository;
 import gr.hua.dit.streetfoodgo.repositories.ProductRepository;
 import gr.hua.dit.streetfoodgo.repositories.StoreRepository;
@@ -25,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class OrderService {
@@ -34,17 +39,20 @@ public class OrderService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final StreetFoodMapper mapper;
+    private final DeliveryPort deliveryPort;
 
     public OrderService(OrderRepository orderRepository,
                         StoreRepository storeRepository,
                         ProductRepository productRepository,
                         UserRepository userRepository,
-                        StreetFoodMapper mapper) {
+                        StreetFoodMapper mapper,
+                        DeliveryPort deliveryPort) {
         this.orderRepository = orderRepository;
         this.storeRepository = storeRepository;
         this.productRepository = productRepository;
         this.userRepository = userRepository;
         this.mapper = mapper;
+        this.deliveryPort = deliveryPort;
     }
 
     @Transactional
@@ -97,7 +105,7 @@ public class OrderService {
         order.setDeliveryAddress(resolvedAddress);
         order.setStatus(OrderStatus.PENDING);
 
-        BigDecimal totalAmount = BigDecimal.ZERO;
+        BigDecimal itemsSubtotal = BigDecimal.ZERO;
 
         for (OrderItemRequestDto itemRequest : request.items()) {
             if (itemRequest.quantity() == null || itemRequest.quantity() < 1) {
@@ -128,18 +136,27 @@ public class OrderService {
 
             BigDecimal lineTotal = product.getPrice()
                     .multiply(BigDecimal.valueOf(itemRequest.quantity()));
-            totalAmount = totalAmount.add(lineTotal);
+            itemsSubtotal = itemsSubtotal.add(lineTotal);
         }
 
         // Κανόνας 2: Ελάχιστη αξία παραγγελίας για Delivery
         if (request.deliveryType() == DeliveryType.DELIVERY
                 && store.getMinOrderAmount() != null
-                && totalAmount.compareTo(store.getMinOrderAmount()) < 0) {
+                && itemsSubtotal.compareTo(store.getMinOrderAmount()) < 0) {
             throw new BusinessRuleException(
                     "Η ελάχιστη αξία παραγγελίας για Delivery είναι " + store.getMinOrderAmount() + "€");
         }
 
-        order.setTotalAmount(totalAmount);
+        BigDecimal deliveryFee = BigDecimal.ZERO;
+        if (request.deliveryType() == DeliveryType.DELIVERY) {
+            // Εξωτερική κλήση GET /estimate μόνο για DELIVERY
+            DeliveryEstimate estimate = deliveryPort.estimate(store.getId(), resolvedAddress);
+            deliveryFee = estimate.deliveryFee();
+            order.setEstimatedDeliveryMinutes(estimate.etaMinutes());
+        }
+
+        order.setDeliveryFee(deliveryFee);
+        order.setTotalAmount(itemsSubtotal.add(deliveryFee));
 
         // Το CascadeType.ALL στο Order.items αποθηκεύει μαζί Order και OrderItems στην ίδια συναλλαγή
         Order savedOrder = orderRepository.save(order);
@@ -213,7 +230,70 @@ public class OrderService {
 
         validateStatusTransition(order.getStatus(), request.status(), order.getDeliveryType());
 
-        order.setStatus(request.status());
+        // Εξωτερική κλήση POST /dispatch όταν DELIVERY παραγγελία φεύγει πρώτη φορά για παράδοση
+        boolean requiresExternalDispatch = order.getDeliveryType() == DeliveryType.DELIVERY
+                && request.status() == OrderStatus.OUT_FOR_DELIVERY
+                && order.getStatus() != OrderStatus.PENDING_DISPATCH_CONFIRMATION
+                && order.getDeliveryTrackingId() == null;
+
+        if (requiresExternalDispatch) {
+            try {
+                DispatchResult dispatchResult = deliveryPort.dispatch(
+                        order.getId(),
+                        order.getStore().getAddress(),
+                        order.getDeliveryAddress()
+                );
+                order.setDeliveryTrackingId(dispatchResult.trackingId());
+                order.setDeliveryStatusNote("Ανατέθηκε σε διανομέα (" + dispatchResult.trackingId() + ")");
+                order.setStatus(OrderStatus.OUT_FOR_DELIVERY);
+            } catch (ExternalServiceException ex) {
+                if (ex.isUncertainOutcome()) {
+                    order.setStatus(OrderStatus.PENDING_DISPATCH_CONFIRMATION);
+                    order.setDeliveryStatusNote(ex.getMessage());
+                    Order pendingOrder = orderRepository.save(order);
+                    return mapper.toOrderResponseDto(pendingOrder);
+                }
+                throw ex;
+            }
+        } else {
+            order.setStatus(request.status());
+        }
+
+        Order updated = orderRepository.save(order);
+        return mapper.toOrderResponseDto(updated);
+    }
+
+    @Transactional
+    public OrderResponseDto reconcilePendingDispatch(Long orderId, Long ownerId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Η παραγγελία με ID " + orderId + " δεν βρέθηκε"));
+
+        if (!order.getStore().getOwner().getId().equals(ownerId)) {
+            throw new UnauthorizedActionException(
+                    "Δεν έχετε δικαίωμα να ελέγξετε την αποστολή αυτής της παραγγελίας");
+        }
+
+        if (order.getStatus() != OrderStatus.PENDING_DISPATCH_CONFIRMATION) {
+            throw new BusinessRuleException(
+                    "Η παραγγελία δεν βρίσκεται σε κατάσταση αναμονής επιβεβαίωσης διανομέα");
+        }
+
+        Optional<DispatchResult> existingDispatch = deliveryPort.findDispatchByOrderId(order.getId());
+
+        if (existingDispatch.isPresent()) {
+            DispatchResult dispatch = existingDispatch.get();
+            order.setDeliveryTrackingId(dispatch.trackingId());
+            order.setStatus(OrderStatus.OUT_FOR_DELIVERY);
+            order.setDeliveryStatusNote(
+                    "Επιβεβαιώθηκε ανάθεση διανομέα (" + dispatch.trackingId() + ") μετά από έλεγχο");
+        } else {
+            // Επιβεβαιωμένα (404) δεν έγινε ανάθεση στο εξωτερικό σύστημα -> ασφαλής επιστροφή σε PREPARING
+            order.setStatus(OrderStatus.PREPARING);
+            order.setDeliveryStatusNote(
+                    "Δεν βρέθηκε ανάθεση στο εξωτερικό σύστημα. Μπορείτε να προσπαθήσετε ξανά την αποστολή.");
+        }
+
         Order updated = orderRepository.save(order);
         return mapper.toOrderResponseDto(updated);
     }
@@ -252,7 +332,6 @@ public class OrderService {
             throw new BusinessRuleException("Η παραγγελία βρίσκεται ήδη στην κατάσταση " + next);
         }
 
-        // Κανόνας 3: Σε OUT_FOR_DELIVERY απαγορεύεται ακύρωση/τροποποίηση (επιτρέπεται μόνο COMPLETED)
         switch (current) {
             case PENDING -> {
                 if (next == OrderStatus.ACCEPTED || next == OrderStatus.REJECTED) {
@@ -283,7 +362,9 @@ public class OrderService {
                 }
             }
             case PENDING_DISPATCH_CONFIRMATION -> {
-                if (next == OrderStatus.OUT_FOR_DELIVERY || next == OrderStatus.REJECTED) {
+                if (next == OrderStatus.OUT_FOR_DELIVERY
+                        || next == OrderStatus.PREPARING
+                        || next == OrderStatus.REJECTED) {
                     return;
                 }
             }
